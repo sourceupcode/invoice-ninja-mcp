@@ -86,7 +86,25 @@ renders shifts every boundary on records attached to issued invoices.
   stored string was non-compact, whitespace may normalise. Tool output says so rather
   than claiming byte equality it cannot guarantee.
 - **Note round-trip:** verified 2026-11-25 against the live instance — see
-  "Truncation check" below for the measured answer.
+  "Storage behaviour, measured" below.
+
+### Storage behaviour, measured (2026-11-25, live instance)
+
+Three things established by probe, not by reading API docs:
+
+1. **Notes do not truncate.** A 737-character note with embedded quotes, newlines,
+   tabs, trailing spaces, emoji and CJK survived create → patch → read byte-exact;
+   4096- and 16384-character notes also round-tripped intact. No length limit was hit
+   anywhere in that range. `note` is safe to rebuild from.
+2. **A running timer's end stores as `0`, not `""`.** Write `[start, "", …]`; the
+   instance returns `[start, 0, …]`. Semantically equivalent (both mean running), but
+   a byte comparison against what you wrote will disagree on exactly that slot —
+   compare parsed values, or expect the `0`.
+3. **Astral-plane characters are re-escaped on store.** Emoji and other supplementary
+   characters come back as `\uXXXX` surrogate pairs. Values are identical after
+   parsing; stored bytes are not identical to what JS `JSON.stringify` produced.
+   Consequence for tooling: "byte-equal" claims must be scoped to parsed values —
+   `update-time-entry` compares semantically and says so in its output.
 
 ### Status does not touch billable flags
 

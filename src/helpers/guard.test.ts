@@ -38,3 +38,23 @@ test("an allow-list entry unblocks exactly the tool named", () => {
     else process.env.INVOICE_NINJA_ALLOWED_TOOLS = previous;
   }
 });
+
+test("update-time-entry is default-denied like the other task mutations", () => {
+  const { allowed, reason } = checkTool("update-time-entry");
+  assert.equal(allowed, false);
+  assert.match(reason!, /blocked by the write guard/i);
+  assert.match(reason!, /INVOICE_NINJA_ALLOWED_TOOLS/);
+});
+
+test("naming update-time-entry in the allow-list unblocks it and nothing else new", () => {
+  const previous = process.env.INVOICE_NINJA_ALLOWED_TOOLS;
+  process.env.INVOICE_NINJA_ALLOWED_TOOLS = "update-time-entry";
+  try {
+    assert.equal(checkTool("update-time-entry").allowed, true);
+    assert.equal(checkTool("delete-task").allowed, false);
+    assert.equal(checkTool("update-task").allowed, false);
+  } finally {
+    if (previous === undefined) delete process.env.INVOICE_NINJA_ALLOWED_TOOLS;
+    else process.env.INVOICE_NINJA_ALLOWED_TOOLS = previous;
+  }
+});

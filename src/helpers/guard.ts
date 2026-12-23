@@ -43,6 +43,10 @@ const DEFAULT_DENIED = [
   "delete-task",
   "bulk-task-action",
   "register-time-entries",
+  // A single-entry edit still ends in a full-array PUT (the API has no
+  // per-entry endpoint), so it rewrites the log and bills like any task
+  // mutation — the tool makes the rewrite safe, not the permission optional.
+  "update-time-entry",
   "update-invoice-item",
   "add-invoice-line",
 ];

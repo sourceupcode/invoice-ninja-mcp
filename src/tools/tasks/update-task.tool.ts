@@ -95,7 +95,8 @@ const UpdateTaskTool = createTool(
       .describe(
         'JSON array of entries, each [start, end, note, billable] — start/end are unix seconds, ' +
           'end is "" for a running timer, note is free text for that one entry, billable defaults to true. ' +
-          'Sends a REPLACEMENT for the whole log: include the entries already on the task.',
+          'Sends a REPLACEMENT for the whole log: include the entries already on the task. '
+          + 'To change one field of one existing entry, use update-time-entry instead of resending this array.',
       ),
     is_running: z.boolean().optional().describe("Start (true) or stop (false) the timer"),
     due_date: z.string().optional().describe("Due date YYYY-MM-DD"),

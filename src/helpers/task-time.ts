@@ -133,3 +133,36 @@ export function describeTimeLog(raw: unknown): string {
 function stamp(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toISOString().replace("T", " ").slice(0, 16);
 }
+
+/**
+ * The stored log exactly as the instance holds it: an index map plus the raw
+ * string, unaltered.
+ *
+ * describeTimeLog rounds to minutes and drops epochs; anything that needs to
+ * rebuild a log byte-for-byte (surgical entry edits, verification) must read the
+ * stored values instead. Indexes are positions in the stored array — entries
+ * carry no identifier upstream, so position is the only address.
+ */
+export function formatStoredTimeLog(raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "") return "none";
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "none";
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return "none";
+
+  const lines: string[] = [];
+  parsed.forEach((item, i) => {
+    if (!Array.isArray(item)) return;
+    // The instance stores a running timer's end as "" on write but returns 0
+    // on read (measured 2026-11-25); both mean running.
+    const end =
+      item[1] === "" || item[1] === 0 || item[1] === undefined || item[1] === null ? "(running)" : item[1];
+    lines.push(`index ${i} -> start ${item[0]}, end ${end}`);
+  });
+  // Verbatim tail: the caller can diff this against what it wrote.
+  lines.push(`raw: ${raw}`);
+  return lines.join("\n");
+}

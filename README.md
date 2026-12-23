@@ -25,10 +25,11 @@ An MCP (Model Context Protocol) server for [Invoice Ninja](https://invoiceninja.
 **Tasks**
 - `list-tasks` - List/filter tasks, with logged time computed from `time_log`
 - `list-invoice-tasks` - Tasks attached to one invoice
-- `get-task` - Full task detail including its time log (stamps labelled UTC)
+- `get-task` - Full task detail including its time log (stamps labelled UTC) plus the stored entries verbatim (epochs, full notes, billable flags, indices)
 - `list-task-statuses` - Status hashed IDs for `status_id`
 - `create-task` - Create a task, optionally invoiced
 - `update-task` - Update a task; omitted fields are carried over, `time_log` is not
+- `update-time-entry` - Change one field of one time-log entry by index; neighbours are preserved, stale indexes refuse
 - `delete-task` - Soft-delete a task
 - `bulk-task-action` - start/stop timers
 - `register-time-entries` - Log time by date and hours; creates a task per entry, which is why the ledger tools above are the ones to bill from

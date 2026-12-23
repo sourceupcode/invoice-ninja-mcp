@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { createTool } from "../../helpers/create-tool.js";
 import { apiGet } from "../../client/api-client.js";
-import { describeTimeLog, formatDuration, parseTimeLog, totalSeconds } from "../../helpers/task-time.js";
+import { describeTimeLog, formatDuration, formatStoredTimeLog, parseTimeLog, totalSeconds } from "../../helpers/task-time.js";
 
 
 const GetTaskTool = createTool(
   "get-task",
-  "Get a single task by ID from Invoice Ninja. Returns full details including time log, project, client and linked invoice.",
+  "Get a single task by ID from Invoice Ninja. Returns full details including time log, project, client and linked invoice. The time log is shown twice: human-readable, then verbatim as stored (unix-second epochs, full notes, billable flags, entry indices) for rebuilding or surgical edits.",
   {
     id: z.string().describe("The hashed task ID"),
   },
@@ -52,6 +52,10 @@ const GetTaskTool = createTool(
       // operator's local-time range is how a write was judged a collision when
       // it was not. Label it instead of leaving the reader to guess.
       `Time log (${parseTimeLog(t.time_log).length} entr(ies), times in UTC):\n  ${describeTimeLog(t.time_log)}`,
+      // Rounded minutes hide seconds and drop epochs entirely, so any correction
+      // of an existing entry would have to guess its boundaries. Show the stored
+      // values too: index-addressable, byte-comparable, no reconstruction.
+      `Time log stored values:\n  ${formatStoredTimeLog(t.time_log).split("\n").join("\n  ")}`,
     ].join("\n");
 
     return { content: [{ type: "text" as const, text: body }] };

@@ -49,7 +49,9 @@ export function patchTimeLogEntry(
   } catch {
     return { ok: false, error: "no readable time log on this task" };
   }
-  if (!Array.isArray(parsed)) return { ok: false, error: "no readable time log on this task" };
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { ok: false, error: "no readable time log on this task" };
+  }
 
   if (!Number.isInteger(index) || index < 0 || index >= parsed.length) {
     return {

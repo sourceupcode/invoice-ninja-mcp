@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/sourceupcode/invoice-ninja-mcp/compare/v0.7.0...v0.8.0) (2026-12-23)
+
+
+### Features
+
+* **guard:** default-deny update-time-entry alongside the other task mutations ([8c19403](https://github.com/sourceupcode/invoice-ninja-mcp/commit/8c1940331f748bdaaf52a11d0ed7a2dc7b935242))
+* **tasks:** add byte-preserving time-log entry patch core ([833693a](https://github.com/sourceupcode/invoice-ninja-mcp/commit/833693ad2680548825f0d17767e45daa0a72d998))
+* **tasks:** add update-time-entry for surgical time-log edits ([b2f29ed](https://github.com/sourceupcode/invoice-ninja-mcp/commit/b2f29ed3d4bc71879c78eeaaa6111ebe3805ff90))
+* **tasks:** return stored time-log entries verbatim from get-task ([8f0b71d](https://github.com/sourceupcode/invoice-ninja-mcp/commit/8f0b71dc2c25ac5e98284cbedd80d46db74e6de2))
+
+
+### Bug Fixes
+
+* **tasks:** prove the edit landed, never bless an unverified write ([85c989f](https://github.com/sourceupcode/invoice-ninja-mcp/commit/85c989fc472ac428206edff5cc783559e38f4221))
+
 ## [0.7.0](https://github.com/sourceupcode/invoice-ninja-mcp/compare/v0.6.2...v0.7.0) (2026-11-24)
 
 

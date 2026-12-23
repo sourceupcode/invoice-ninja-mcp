@@ -27,3 +27,7 @@ for (const empty of ["", "[]", "not json"]) {
     assert.equal(formatStoredTimeLog(empty), "none");
   });
 }
+test("a stored running end of 0 renders as (running), matching what the instance stores", () => {
+  const out = formatStoredTimeLog("[[100,0,\"x\",true]]");
+  assert.match(out, /index 0 -> start 100, end \(running\)/);
+});

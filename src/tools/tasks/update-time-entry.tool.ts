@@ -2,12 +2,77 @@ import { z } from "zod";
 import { createTool } from "../../helpers/create-tool.js";
 import { apiGet, apiPut } from "../../client/api-client.js";
 import { formatDuration, totalSeconds } from "../../helpers/task-time.js";
-import {
-  type EntryChanges,
-  patchTimeLogEntry,
-  onlyEntryDiffers,
-} from "../../helpers/time-log-patch.js";
+import { type EntryChanges, patchTimeLogEntry } from "../../helpers/time-log-patch.js";
 import { buildUpdateTaskBody } from "./update-task.tool.js";
+
+/**
+ * Decide what a write's response proves. The tool's promise is proof-of-no-loss,
+ * so every outcome must be one of these four — silence is not an option.
+ *
+ * - verified:         neighbours untouched AND the requested change is stored
+ * - neighbour-changed: something outside the addressed entry moved (or entries
+ *   were lost) — the write must be rolled back
+ * - edit-not-applied:  neighbours are fine but the server did not store the
+ *   requested change; report it, do not bless it
+ * - unverifiable:      the response carries no readable log; roll back rather
+ *   than claim an unproven success
+ */
+export type WriteVerdict =
+  | { kind: "verified" }
+  | { kind: "neighbour-changed"; detail: string }
+  | { kind: "edit-not-applied"; requested: string; stored: string }
+  | { kind: "unverifiable"; detail: string };
+
+// The instance stores a running timer's end as 0 even when we wrote "",
+// so treat those two as the same value when checking whether the edit landed.
+function canonSlot(v: unknown): string {
+  return v === "" || v === 0 ? "\u0000running" : JSON.stringify(v);
+}
+
+export function evaluateTimeEntryWrite(
+  plannedJson: string,
+  index: number,
+  returnedLog: unknown,
+): WriteVerdict {
+  let parsed: unknown;
+  try {
+    parsed = typeof returnedLog === "string" ? JSON.parse(returnedLog) : undefined;
+  } catch {
+    return { kind: "unverifiable", detail: "response time_log could not be parsed" };
+  }
+  if (!Array.isArray(parsed)) {
+    return { kind: "unverifiable", detail: "response carried no readable time_log array" };
+  }
+
+  const planned = JSON.parse(plannedJson) as unknown[];
+  if (parsed.length !== planned.length) {
+    return {
+      kind: "neighbour-changed",
+      detail: `expected ${planned.length} entr(ies), response has ${parsed.length}`,
+    };
+  }
+  for (let i = 0; i < parsed.length; i++) {
+    if (i === index) continue;
+    if (JSON.stringify(parsed[i]) !== JSON.stringify(planned[i])) {
+      return { kind: "neighbour-changed", detail: `entry ${i} differs from the plan` };
+    }
+  }
+
+  const target = parsed[index];
+  const want = Array.isArray(planned[index]) ? (planned[index] as unknown[]) : [planned[index]];
+  if (
+    !Array.isArray(target) ||
+    target.length !== want.length ||
+    target.some((slot, s) => canonSlot(slot) !== canonSlot(want[s]))
+  ) {
+    return {
+      kind: "edit-not-applied",
+      requested: JSON.stringify(planned[index]),
+      stored: JSON.stringify(target),
+    };
+  }
+  return { kind: "verified" };
+}
 
 /**
  * Decide whether an entry edit may proceed, without touching the network.
@@ -83,7 +148,7 @@ const UpdateTimeEntryTool = createTool(
       .number()
       .int()
       .optional()
-      .describe("Unix-second start you observed for this entry; refuses on mismatch"),
+      .describe("Unix-second start you observed for this entry; refuses on mismatch. Cannot disambiguate entries sharing an identical start — check the listing when that is possible."),
     start: z.number().int().optional().describe("New start in unix seconds"),
     end: z
       .number()
@@ -140,41 +205,77 @@ const UpdateTimeEntryTool = createTool(
       };
     }
 
-    const returnedLog = response.result.data.time_log;
+    const verdict = evaluateTimeEntryWrite(planned.json, index, response.result.data.time_log);
 
-    // Verification: prove the write touched only the addressed entry. If any
-    // other element moved, put the original log back and say so — a silent
-    // neighbour rewrite here would be unrecoverable data loss.
-    if (typeof returnedLog === "string" && !onlyEntryDiffers(planned.json, returnedLog, index)) {
-      const restore = await apiPut<{ data: Record<string, unknown> }>(`/tasks/${id}`, {
-        ...buildUpdateTaskBody(existing, { time_log: originalLog }).body,
-        time_log: originalLog,
-      });      const restored = !restore.isError;
+    // Anything that is not a proven-clean write rolls the original log back.
+    // A silent neighbour rewrite or an unproven state here would be unrecoverable.
+    if (verdict.kind === "neighbour-changed" || verdict.kind === "unverifiable") {
+      const restoreBody = buildUpdateTaskBody(existing, { time_log: originalLog }).body;
+      const restore = await apiPut<{ data: Record<string, unknown> }>(`/tasks/${id}`, restoreBody);
+      let restoredConfirmed = false;
+      if (!restore.isError) {
+        const check = await apiGet<{ data: Record<string, unknown> }>(`/tasks/${id}`);
+        if (!check.isError) {
+          restoredConfirmed = canonicalEquals(String(check.result.data.time_log ?? ""), originalLog);
+        }
+      }
+      const why =
+        verdict.kind === "unverifiable"
+          ? `the write could not be verified (${verdict.detail})`
+          : `a neighbouring entry changed (${verdict.detail})`;
       return {
         content: [
           {
             type: "text" as const,
             text:
-              `ABORTED: the written log differs from the plan outside entry ${index}. ` +
-              (restored
-                ? "The original time log was restored; nothing was lost. Re-read the task and investigate before retrying."
-                : "RESTORE FAILED — READ THE TASK IMMEDIATELY (get-task) AND REPORT TO THE OPERATOR; do not retry blindly."),
+              `ABORTED: ${why}. ` +
+              (restore.isError
+                ? `RESTORE FAILED — READ THE TASK IMMEDIATELY (get-task) AND REPORT TO THE OPERATOR; do not retry blindly.`
+                : restoredConfirmed
+                  ? "The original time log was restored and read back equal; nothing was lost. Re-read the task and investigate before retrying."
+                  : "A restore was sent and the API accepted it, but the read-back could not confirm it — VERIFY WITH get-task BEFORE ANY FURTHER WRITE."),
           },
         ],
         isError: true,
       };
     }
 
-    const afterEntry = parseReturnedEntry(returnedLog, index);
-    const afterTotal = totalSeconds(returnedLog);
+    if (verdict.kind === "edit-not-applied") {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text:
+              `WRITE REJECTED BY VERIFICATION: the request asked for entry ${index} to become ${verdict.requested}, ` +
+              `but the task now stores ${verdict.stored}. Neighbouring entries are intact; the intended change did not land. ` +
+              `Re-read the task (get-task) and inspect before retrying.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    // Verified: report the per-field diff plus totals from the plan's own arrays.
+    const beforeEntry = Array.isArray(planned.before[index]) ? (planned.before[index] as unknown[]) : [];
+    const afterEntry = Array.isArray(planned.after[index]) ? (planned.after[index] as unknown[]) : [];
+    const slotOf: Record<string, number> = { start: 0, end: 1, note: 2, billable: 3 };
+    const show = (v: unknown) => (v === "" ? '""' : String(v));
+    const diffs = planned.changed.map((field) => {
+      const slot = slotOf[field];
+      const running = field === "end" && changes.end === null ? " (running)" : "";
+      return `  ${field}: ${show(beforeEntry[slot])} -> ${show(afterEntry[slot])}${running}`;
+    });
+    const afterTotal = totalSeconds(response.result.data.time_log);
+    const timesChanged = planned.changed.includes("start") || planned.changed.includes("end");
     const lines = [
-      `Entry updated.\nTask: ${id}\nIndex: ${index}`,
-      `Changed ${planned.changed.join(", ")}`,
-      afterEntry ? `Now stored as: ${afterEntry}` : undefined,
-      `Entries: ${parseCount(returnedLog)}`,
-      `Logged total: ${formatDuration(afterTotal)} (${afterTotal}s${changedTimes(planned.changed) ? ", changed by this edit" : `, unchanged (was ${beforeTotal}s)`})`,
+      `Entry updated and verified.\nTask: ${id}\nIndex: ${index}\nChanged:`,
+      ...diffs,
+      `Entries: ${parseCount(response.result.data.time_log)}`,
+      timesChanged
+        ? `Logged total: ${formatDuration(afterTotal)} (${beforeTotal}s -> ${afterTotal}s, changed by this edit)`
+        : `Logged total: ${formatDuration(afterTotal)} (${afterTotal}s, unchanged)`,
       "Neighbouring entries compared semantically; storage may canonicalise JSON spacing.",
-    ].filter(Boolean) as string[];
+    ];
 
     return { content: [{ type: "text" as const, text: lines.join("\n") }] };
   },
@@ -189,18 +290,19 @@ function parseCount(raw: unknown): number {
   }
 }
 
-function parseReturnedEntry(raw: unknown, index: number): string | undefined {
+function canonicalEquals(a: string, b: string): boolean {
   try {
-    const parsed = JSON.parse(typeof raw === "string" ? raw : "");
-    if (Array.isArray(parsed) && Array.isArray(parsed[index])) return JSON.stringify(parsed[index]);
+    const pa = JSON.parse(a) as unknown[];
+    const pb = JSON.parse(b) as unknown[];
+    if (!Array.isArray(pa) || !Array.isArray(pb) || pa.length !== pb.length) return false;
+    return pa.every((entry, i) => {
+      const ea = Array.isArray(entry) ? entry : [entry];
+      const eb = Array.isArray(pb[i]) ? (pb[i] as unknown[]) : [pb[i]];
+      return ea.length === eb.length && ea.every((slot, s) => canonSlot(slot) === canonSlot(eb[s]));
+    });
   } catch {
-    /* reported below via counts */
+    return false;
   }
-  return undefined;
-}
-
-function changedTimes(changed: string[]): boolean {
-  return changed.includes("start") || changed.includes("end");
 }
 
 export default UpdateTimeEntryTool;

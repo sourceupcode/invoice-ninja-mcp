@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planTimeEntryUpdate } from "./update-time-entry.tool.js";
+import { planTimeEntryUpdate, evaluateTimeEntryWrite } from "./update-time-entry.tool.js";
 
 const STORED = '[[100,200,"first",true],[300,400,"second",false]]';
 
@@ -59,5 +59,42 @@ for (const bad of ["", "[]", "garbage"]) {
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(result.error, /no readable time log/i);
+  });
+}
+// ---- post-write verdict (fix pass: unverified success was the gap) ----
+
+test("a response matching the plan verifies", () => {
+  const v = evaluateTimeEntryWrite('[[100,200,"a",false]]', 0, '[[100,200,"a",false]]');
+  assert.equal(v.kind, "verified");
+});
+
+test("an end written as \"\" returning as 0 counts as applied (measured normalization)", () => {
+  const v = evaluateTimeEntryWrite('[[100,"","a",true]]', 0, '[[100,0,"a",true]]');
+  assert.equal(v.kind, "verified");
+});
+
+test("a moved neighbour is caught", () => {
+  const v = evaluateTimeEntryWrite('[[100,200,"a",true],[300,400,"b",true]]', 0, '[[100,200,"a",false],[300,999,"b",true]]');
+  assert.equal(v.kind, "neighbour-changed");
+});
+
+test("a dropped entry is caught as neighbour-changed", () => {
+  const v = evaluateTimeEntryWrite('[[100,200,"a",true],[300,400,"b",true]]', 1, '[[100,200,"a",true]]');
+  assert.equal(v.kind, "neighbour-changed");
+});
+
+test("an edit the server did not apply is reported, not blessed", () => {
+  assert.equal(evaluateTimeEntryWrite('[[100,200,"a",false]]', 0, '[[100,200,"a",false]]').kind, "verified");
+  const w = evaluateTimeEntryWrite('[[100,200,"a",true]]', 0, '[[100,200,"a",false]]');
+  assert.equal(w.kind, "edit-not-applied");
+  if (w.kind !== "edit-not-applied") return;
+  assert.match(w.requested, /true/);
+  assert.match(w.stored, /false/);
+});
+
+for (const bad of [undefined, null, "garbage", {}, 42]) {
+  test(`a ${JSON.stringify(bad ?? "undefined")} response log is unverifiable, never silent success`, () => {
+    const v = evaluateTimeEntryWrite('[[100,200,"a",true]]', 0, bad);
+    assert.equal(v.kind, "unverifiable");
   });
 }

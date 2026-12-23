@@ -156,7 +156,10 @@ export function formatStoredTimeLog(raw: unknown): string {
   const lines: string[] = [];
   parsed.forEach((item, i) => {
     if (!Array.isArray(item)) return;
-    const end = item[1] === "" || item[1] === undefined || item[1] === null ? "(running)" : item[1];
+    // The instance stores a running timer's end as "" on write but returns 0
+    // on read (measured 2026-11-25); both mean running.
+    const end =
+      item[1] === "" || item[1] === 0 || item[1] === undefined || item[1] === null ? "(running)" : item[1];
     lines.push(`index ${i} -> start ${item[0]}, end ${end}`);
   });
   // Verbatim tail: the caller can diff this against what it wrote.

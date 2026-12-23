@@ -63,6 +63,39 @@ It creates one task per entry and never raises an invoice line, so a ticket work
 across several days becomes several tasks. Bill from `create-task`/`update-task` plus
 `add-invoice-line`.
 
+## Reading the ledger, exactly
+
+Minute-rounded renders cannot be decomposed back into entries: task `xYRdG50aDz`
+reported a 38,943 s total while its eight rendered spans summed to 38,940 s. Three
+seconds were invisible, and because `time_log` replaces the whole log, rebuilding from
+renders shifts every boundary on records attached to issued invoices.
+
+- `get-task` prints the stored log twice: human-readable, then verbatim — an index map
+  (`index N -> start S, end E`) plus the raw stored string, so epochs, full notes and
+  billable flags can be read and diffed instead of guessed.
+- Time-log entries carry **no identifier** upstream; their address is their position in
+  the stored array. `update-time-entry` takes that index plus only the fields being
+  changed, reads the task itself, patches that one entry in the raw parsed array and
+  PUTs the rebuilt whole. Neighbours are never caller-supplied, so they cannot be
+  clobbered by omission. After the write it compares the returned log against the plan
+  and restores the original if anything outside the addressed index moved.
+- Indices go stale when the log changes between reading and writing. Pass `expect_start`
+  (the epoch you observed): a mismatch refuses and lists current entries rather than
+  editing whatever now sits at that index.
+- The write canonicalises JSON spacing. Semantics are preserved byte-for-byte; if the
+  stored string was non-compact, whitespace may normalise. Tool output says so rather
+  than claiming byte equality it cannot guarantee.
+- **Note round-trip:** verified 2026-11-25 against the live instance — see
+  "Truncation check" below for the measured answer.
+
+### Status does not touch billable flags
+
+Moving a task's status neither sets nor clears entry `billable` flags: three tickets
+reached `Done` with 8, 3 and 1 entries still labelled non-billable while all their time
+was billed through explicit invoice line items. Neither applied nor documented until
+now — fixing labels is a deliberate `update-time-entry` call per entry, not a side
+effect of a status change.
+
 ## Linking tasks to invoices
 
 Attaching a task to an invoice creates no line item. Lines are what carry the money, and
